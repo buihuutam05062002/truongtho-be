@@ -167,7 +167,26 @@ public class ReservationService {
 
     @Transactional(readOnly = true)
     public Page<ReservationResponse> getAllReservations(Pageable pageable){
-        return reservationRepository.findAll(pageable)
+        return getAllReservations(null, null, null, pageable);
+    }
+
+    /** Optional filters: reservationTime in [from, to) and status in {@code statuses}. */
+    @Transactional(readOnly = true)
+    public Page<ReservationResponse> getAllReservations(LocalDateTime from, LocalDateTime to,
+                                                        java.util.Collection<ReservationStatus> statuses,
+                                                        Pageable pageable){
+        org.springframework.data.jpa.domain.Specification<Reservation> spec =
+                (root, query, cb) -> cb.conjunction();
+        if (from != null) {
+            spec = spec.and((root, query, cb) -> cb.greaterThanOrEqualTo(root.get("reservationTime"), from));
+        }
+        if (to != null) {
+            spec = spec.and((root, query, cb) -> cb.lessThan(root.get("reservationTime"), to));
+        }
+        if (statuses != null && !statuses.isEmpty()) {
+            spec = spec.and((root, query, cb) -> root.get("reservationStatus").in(statuses));
+        }
+        return reservationRepository.findAll(spec, pageable)
                 .map(reservationMapper::toResponse);
     }
 

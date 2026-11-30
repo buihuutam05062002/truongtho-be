@@ -48,8 +48,12 @@ public class ReservationController {
     }
 
     @GetMapping
-    public ResponseEntity<Page<ReservationResponse>> getAllReservation(Pageable pageable){
-        return ResponseEntity.ok(reservationService.getAllReservations(pageable));
+    public ResponseEntity<Page<ReservationResponse>> getAllReservation(
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.LocalDateTime from,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.LocalDateTime to,
+            @RequestParam(required = false) java.util.List<com.truongtho.be.enums.ReservationStatus> statuses,
+            Pageable pageable){
+        return ResponseEntity.ok(reservationService.getAllReservations(from, to, statuses, pageable));
     }
 
 

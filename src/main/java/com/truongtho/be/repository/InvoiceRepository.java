@@ -20,6 +20,7 @@ import java.util.Optional;
 
 public interface InvoiceRepository extends JpaRepository<Invoice,String> {
     boolean existsByEmployee_Id(String employeeId);
+    boolean existsByDiningTable_Id(Long tableId);
     boolean existsByDiningTable_IdAndInvoiceStatus(Long tableId, InvoiceStatus invoiceStatus);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

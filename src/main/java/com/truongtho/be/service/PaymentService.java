@@ -42,6 +42,21 @@ public class PaymentService {
     VoucherService voucherService;
     ApplicationEventPublisher eventPublisher;
 
+    /**
+     * A bill must have a positive total, except that cash can close a fully-discounted (0 d) bill
+     * as long as it has items. QR needs a real amount to transfer, so it never allows 0.
+     */
+    private void assertPayable(Invoice invoice, boolean allowFree) {
+        BigDecimal total = invoice.getTotalAmount();
+        boolean ok = total != null && (total.signum() > 0
+                || (allowFree && total.signum() == 0 && !invoice.getInvoiceDetails().isEmpty()));
+        if (!ok) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST,
+                    allowFree ? "Hóa đơn phải có tổng tiền lớn hơn 0 hoặc có ít nhất một món"
+                              : "Hóa đơn phải có tổng tiền lớn hơn 0");
+        }
+    }
+
     @Transactional
     public PaymentResponse createPayment(String invoiceId, PaymentRequest request) {
         Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
@@ -50,10 +65,7 @@ public class PaymentService {
         if (invoice.getInvoiceStatus() != InvoiceStatus.PENDING) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "Hóa đơn không ở trạng thái chờ thanh toán");
         }
-        if (invoice.getTotalAmount() == null
-                || invoice.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(ErrorCode.INVALID_REQUEST, "Hóa đơn phải có tổng tiền lớn hơn 0");
-        }
+        assertPayable(invoice, request.getPaymentMethod() != PaymentMethod.ONLINE);
         Payment payment = paymentRepository
                 .findByInvoice_IdAndPaymentStatus(invoiceId, PaymentStatus.PENDING)
                 .orElseGet(() -> {
@@ -103,10 +115,7 @@ public class PaymentService {
         if (payment.getPaymentMethod() == PaymentMethod.ONLINE) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "Thanh toán online không xác nhận thủ công");
         }
-        if (invoice.getTotalAmount() == null
-                || invoice.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(ErrorCode.INVALID_REQUEST, "Hóa đơn phải có tổng tiền lớn hơn 0");
-        }
+        assertPayable(invoice, true);
         Employee employee = employeeRepository.findById(employeeId)
                 .orElseGet(() -> {
                     if (allowWithoutEmployee) return null;
@@ -157,10 +166,7 @@ public class PaymentService {
         if (invoice.getInvoiceStatus() != InvoiceStatus.PENDING) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "Hóa đơn không ở trạng thái chờ thanh toán");
         }
-        if (invoice.getTotalAmount() == null
-                || invoice.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(ErrorCode.INVALID_REQUEST, "Hóa đơn phải có tổng tiền lớn hơn 0");
-        }
+        assertPayable(invoice, false);
         Payment payment = paymentRepository
                 .findByInvoice_IdAndPaymentStatus(invoiceId, PaymentStatus.PENDING)
                 .orElseGet(() -> {
@@ -253,4 +259,4 @@ public class PaymentService {
 
 
 
-}
+}
