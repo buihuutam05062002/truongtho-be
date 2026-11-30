@@ -103,6 +103,35 @@ class ReservationServiceTest {
     }
 
     @Test
+    void create_byStaff_doesNotLinkStaffAsCustomer() {
+        capacity(true, 3, 0);
+        when(reservationRepository.existsByReservationCode(anyString())).thenReturn(false);
+        when(reservationRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.create(request(), "staff-1", true);
+
+        ArgumentCaptor<Reservation> saved = ArgumentCaptor.forClass(Reservation.class);
+        verify(reservationRepository).save(saved.capture());
+        assertThat(saved.getValue().getCustomer()).isNull();
+        verify(customerRepository, never()).findById(any());
+    }
+
+    @Test
+    void create_byCustomer_linksOwnCustomer() {
+        capacity(true, 3, 0);
+        Customer me = new Customer();
+        when(customerRepository.findById("cus-1")).thenReturn(Optional.of(me));
+        when(reservationRepository.existsByReservationCode(anyString())).thenReturn(false);
+        when(reservationRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.create(request(), "cus-1", false);
+
+        ArgumentCaptor<Reservation> saved = ArgumentCaptor.forClass(Reservation.class);
+        verify(reservationRepository).save(saved.capture());
+        assertThat(saved.getValue().getCustomer()).isSameAs(me);
+    }
+
+    @Test
     void create_fullyBooked_throwsAndDoesNotSave() {
         capacity(true, 3, 3); // 3 bàn, 3 đơn trùng giờ
 

@@ -44,10 +44,19 @@ public class InvoiceService {
 
     @Transactional
     public InvoiceResponse createInvoice(Long tableId, String employeeId) {
+        return createInvoice(tableId, employeeId, false);
+    }
+
+
+    @Transactional
+    public InvoiceResponse createInvoice(Long tableId, String employeeId, boolean allowWithoutEmployee) {
         DiningTable table = diningTableRepository.findByIdForUpdate(tableId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bàn: " + tableId));
         Employee employee = employeeRepository.findById(employeeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân viên: " + employeeId));
+                .orElseGet(() -> {
+                    if (allowWithoutEmployee) return null;
+                    throw new ResourceNotFoundException("Không tìm thấy nhân viên: " + employeeId);
+                });
 
         if (invoiceRepository.existsByDiningTable_IdAndInvoiceStatus(tableId, InvoiceStatus.PENDING)) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "Bàn này đã có hóa đơn đang mở");
@@ -72,7 +81,7 @@ public class InvoiceService {
                     .ifPresent(r -> {
                         invoice.setReservation(r);
                         if (r.getCustomer() != null) {
-                            invoice.setCustomer(r.getCustomer());   // booked online -> points go to that account
+                            invoice.setCustomer(r.getCustomer());
                         }
                     });
         }
@@ -167,6 +176,7 @@ public class InvoiceService {
         Invoice invoice = getPendingInvoice(invoiceId);
         loyaltyService.refund(invoice);
         invoice.setInvoiceStatus(InvoiceStatus.CANCELLED);
+        cancelPendingPayments(invoice);
 
         DiningTable table = invoice.getDiningTable();
         if (table != null && table.getTableStatus() == TableStatus.SERVING) {
@@ -184,7 +194,7 @@ public class InvoiceService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khách hàng: " + k));
 
         if (invoice.getCustomer() != null && !invoice.getCustomer().getId().equals(customer.getId())) {
-            loyaltyService.refund(invoice);          // points go back to the previous customer
+            loyaltyService.refund(invoice);
             recalculateTotal(invoice);
         }
         invoice.setCustomer(customer);
@@ -203,7 +213,7 @@ public class InvoiceService {
     @Transactional
     public InvoiceResponse redeemPoints(String invoiceId, int points) {
         Invoice invoice = getPendingInvoice(invoiceId);
-        loyaltyService.refund(invoice);              // start clean so re-applying never double-counts
+        loyaltyService.refund(invoice);
         BigDecimal subtotal = subtotal(invoice);
         BigDecimal base = subtotal.subtract(voucherService.calculateDiscount(invoice.getVoucher(), subtotal));
         loyaltyService.redeem(invoice, points, base);
@@ -226,6 +236,13 @@ public class InvoiceService {
         invoice.setVoucher(null);
         recalculateTotal(invoice);
         return invoiceMapper.toResponse(invoice);
+    }
+
+    /** A QR that is still on screen must not stay payable once its invoice is gone. */
+    private void cancelPendingPayments(Invoice invoice) {
+        if (invoice.getId() == null) return;
+        paymentRepository.findAllByInvoice_IdAndPaymentStatus(invoice.getId(), PaymentStatus.PENDING)
+                .forEach(p -> p.setPaymentStatus(PaymentStatus.CANCELLED));
     }
 
     private BigDecimal subtotal(Invoice invoice) {
@@ -371,6 +388,7 @@ public class InvoiceService {
         source.setVoucher(null);
         source.setDiscountAmount(BigDecimal.ZERO);
         source.setTotalAmount(BigDecimal.ZERO);
+        cancelPendingPayments(source);
         DiningTable sourceTable = source.getDiningTable();
         if (sourceTable != null && sourceTable.getTableStatus() == TableStatus.SERVING) {
             sourceTable.setTableStatus(TableStatus.AVAILABLE);

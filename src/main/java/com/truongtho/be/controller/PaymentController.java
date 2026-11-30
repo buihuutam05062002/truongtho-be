@@ -50,7 +50,9 @@ public class PaymentController {
         if (auth == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "Không đủ quyền hạn");
         }
-        return ResponseEntity.ok(paymentService.confirmManualPayment(id, auth.getName()));
+        boolean admin = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        return ResponseEntity.ok(paymentService.confirmManualPayment(id, auth.getName(), admin));
     }
 
     @GetMapping(value = "/invoices/{invoiceId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

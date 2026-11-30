@@ -57,7 +57,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice,String> {
     @EntityGraph(attributePaths = {"diningTable", "employee", "employee.users"})
     List<Invoice> findByEmployee_IdAndInvoiceStatusOrderByIssuedAtDesc(String employeeId, InvoiceStatus status);
 
-    /** Doanh thu theo nhân viên phụ trách (employee null → một dòng "Không xác định"). */
     @Query("""
             select e.id, u.fullName, count(i), sum(i.totalAmount)
             from Invoice i

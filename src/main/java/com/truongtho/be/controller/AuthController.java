@@ -3,7 +3,6 @@ package com.truongtho.be.controller;
 import com.truongtho.be.dto.request.ChangePasswordRequest;
 import com.truongtho.be.dto.request.LoginRequest;
 import com.truongtho.be.dto.request.OAuth2LoginRequest;
-import com.truongtho.be.dto.request.RefreshRequest;
 import com.truongtho.be.dto.request.RegisterRequest;
 import com.truongtho.be.dto.response.AuthResponse;
 import com.truongtho.be.dto.response.UserResponse;

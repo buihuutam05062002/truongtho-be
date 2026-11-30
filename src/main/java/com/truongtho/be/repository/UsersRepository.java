@@ -14,9 +14,8 @@ import java.util.Optional;
 @Repository
 public interface UsersRepository extends JpaRepository<Users, String> {
     Optional<Users> findByEmail(String email);
-    Optional<Users> findByUsername(String username);
     boolean existsByEmail(String email);
-    boolean existsByUsername(String username);
+
 
     @Query(value = """
             select distinct u from Users u left join u.roles r

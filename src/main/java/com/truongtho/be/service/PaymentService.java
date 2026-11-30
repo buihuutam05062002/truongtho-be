@@ -79,6 +79,12 @@ public class PaymentService {
 
     @Transactional
     public PaymentResponse confirmManualPayment(String paymentId, String employeeId) {
+        return confirmManualPayment(paymentId, employeeId, false);
+    }
+
+    /** @param allowWithoutEmployee true for admins, who have no Employee row. */
+    @Transactional
+    public PaymentResponse confirmManualPayment(String paymentId, String employeeId, boolean allowWithoutEmployee) {
         String invoiceId = paymentRepository.findInvoiceIdById(paymentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thanh toán: " + paymentId));
 
@@ -102,7 +108,10 @@ public class PaymentService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "Hóa đơn phải có tổng tiền lớn hơn 0");
         }
         Employee employee = employeeRepository.findById(employeeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân viên: " + employeeId));
+                .orElseGet(() -> {
+                    if (allowWithoutEmployee) return null;
+                    throw new ResourceNotFoundException("Không tìm thấy nhân viên: " + employeeId);
+                });
 
         payment.setAmount(invoice.getTotalAmount());
         payment.setEmployee(employee);
@@ -210,14 +219,21 @@ public class PaymentService {
         if (payment.getPaymentStatus() != PaymentStatus.PENDING
                 || invoice.getInvoiceStatus() != InvoiceStatus.PENDING
                 || payment.getPaymentMethod() != PaymentMethod.ONLINE) {
-            log.warn("Bỏ qua webhook {}: payment={}, invoice={}, method={}",
-                    req.getId(), payment.getPaymentStatus(),
+            // Money arrived for a payment we no longer accept (invoice cancelled/merged/already paid,
+            // or the amount changed after the QR was shown). Keep the bank transaction id on the row so
+            // it can be found and refunded, and make it loud in the logs.
+            if (payment.getPaymentStatus() == PaymentStatus.CANCELLED && payment.getSepayTransactionId() == null) {
+                payment.setSepayTransactionId(req.getId());
+            }
+            log.error("[PAYMENT_REVIEW] Nhận {} VND (sepay tx {}, mã {}) nhưng không thể ghi nhận: payment={}, invoice={}, method={}. Cần đối soát/hoàn tiền thủ công.",
+                    req.getTransferAmount(), req.getId(), code, payment.getPaymentStatus(),
                     invoice.getInvoiceStatus(), payment.getPaymentMethod());
             return;
         }
         BigDecimal paid = BigDecimal.valueOf(req.getTransferAmount());
         if (paid.compareTo(payment.getAmount()) < 0) {
-            log.warn("Chuyển thiếu tiền: nhận {} < cần {} (mã {})", paid, payment.getAmount(), code);
+            log.error("[PAYMENT_REVIEW] Chuyển thiếu tiền: nhận {} < cần {} (mã {}, sepay tx {}). Hóa đơn vẫn mở, cần bù tiền hoặc hoàn lại.",
+                    paid, payment.getAmount(), code, req.getId());
             return;
         }
         payment.setPaymentStatus(PaymentStatus.SUCCESS);
@@ -237,4 +253,4 @@ public class PaymentService {
 
 
 
-}
+}

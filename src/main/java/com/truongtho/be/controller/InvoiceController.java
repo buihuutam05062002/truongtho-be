@@ -38,7 +38,7 @@ public class InvoiceController {
 
     @PostMapping
     public ResponseEntity<InvoiceResponse> create(@RequestParam Long tableId, Authentication auth) {
-        InvoiceResponse response = invoiceService.createInvoice(tableId, currentUserId(auth));
+        InvoiceResponse response = invoiceService.createInvoice(tableId, currentUserId(auth), isAdmin(auth));
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
@@ -136,6 +136,11 @@ public class InvoiceController {
 
 
 
+
+    private boolean isAdmin(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+    }
 
     private String currentUserId(Authentication auth) {
         if (auth == null) {

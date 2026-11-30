@@ -52,11 +52,14 @@ public class ReservationService {
         reservation.setContactPhone(reservationRequest.getContactPhone());
         reservation.setReservationTime(reservationRequest.getReservationTime());
         reservation.setPartySize(reservationRequest.getPartySize());
-        reservation.setNote(reservationRequest.getNote());        reservation.setReservationStatus(byStaff ? ReservationStatus.CONFIRMED : ReservationStatus.PENDING);
+        reservation.setNote(reservationRequest.getNote());
+        reservation.setReservationStatus(byStaff ? ReservationStatus.CONFIRMED : ReservationStatus.PENDING);
         if (userId != null) {
-            customerRepository.findById(userId).ifPresent(reservation::setCustomer);
             if (byStaff) {
+
                 employeeRepository.findById(userId).ifPresent(reservation::setConfirmBy);
+            } else {
+                customerRepository.findById(userId).ifPresent(reservation::setCustomer);
             }
         }
 
