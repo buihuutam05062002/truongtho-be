@@ -33,6 +33,11 @@ public class GlobalExceptionHandler {
         return ErrorBody.of(e.getCode(), e.getMessage(), null);
     }
 
+    @ExceptionHandler(MessageBusinessException.class)
+    ResponseEntity<ErrorBody> businessWithMessage(MessageBusinessException e) {
+        return ErrorBody.of(e.getErrorCode(), e.getMessage(), null);
+    }
+
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<ErrorBody> business(BusinessException e) {
         return ErrorBody.of(e.getErrorCode());

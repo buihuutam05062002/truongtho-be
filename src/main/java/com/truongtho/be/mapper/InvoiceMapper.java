@@ -14,6 +14,7 @@ import java.util.Set;
 public interface InvoiceMapper {
 
     @Mapping(source = "diningTable.name", target = "tableName")
+    @Mapping(source = "employee.id", target = "employeeId")
     @Mapping(source = "employee.users.fullName", target = "employeeName")
     @Mapping(source = "voucher.code", target = "voucherCode")
     @Mapping(source = "customer.id", target = "customerId")
