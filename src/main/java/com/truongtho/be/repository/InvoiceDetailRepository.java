@@ -14,8 +14,6 @@ import java.util.List;
 @Repository
 
 public interface InvoiceDetailRepository extends JpaRepository<InvoiceDetail, InvoiceDetailId> {
-    List<InvoiceDetail> findAllByInvoiceDetailId_InvoiceId(String invoiceId);
-
     @Query("""
             select d.product.id, d.product.name, sum(d.quantity), sum(d.total)
             from InvoiceDetail d

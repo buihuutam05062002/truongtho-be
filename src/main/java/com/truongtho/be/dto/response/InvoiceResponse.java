@@ -17,6 +17,7 @@ import java.util.List;
 public class InvoiceResponse {
     String id;
     String tableName;
+    String employeeId;
     String employeeName;
 
     BigDecimal subTotal;

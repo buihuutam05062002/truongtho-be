@@ -42,6 +42,10 @@ import java.util.List;
 public class SecurityConfig {
 
     static  final String API = "/api/v1";
+    private static final String[] ADMIN_ONLY_WRITES = {
+            API + "/products/**", API + "/categories/**",
+            API + "/dining-tables/**", API + "/uploads/**"
+    };
 
     final JwtAuthenticationFilter jwtFilter;
     final ObjectMapper objectMapper;
@@ -69,6 +73,7 @@ public class SecurityConfig {
                         .requestMatchers(API + "/auth/me", API + "/auth/change-password").authenticated()
                         .requestMatchers(API + "/auth/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/webhooks/sepay").permitAll()
+                        .requestMatchers(HttpMethod.GET, API + "/products/stats").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, API + "/products/**", API + "/categories/**").permitAll()
                         .requestMatchers(HttpMethod.POST, API + "/reservations").authenticated()
                         .requestMatchers(HttpMethod.GET, API + "/reservations/me").authenticated()
@@ -76,6 +81,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, API + "/reservations/me/*/cancel").authenticated()
                         .requestMatchers(HttpMethod.PATCH, API + "/reservations/**").hasAnyRole("ADMIN", "STAFF")
                         .requestMatchers(API + "/admin/**").hasRole("ADMIN")
+
+                        .requestMatchers(HttpMethod.POST, ADMIN_ONLY_WRITES).hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, ADMIN_ONLY_WRITES).hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, ADMIN_ONLY_WRITES).hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, ADMIN_ONLY_WRITES).hasRole("ADMIN")
 
                         .requestMatchers(API + "/products/**", API + "/categories/**",
                                 API + "/dining-tables/**", API + "/reservations/**",

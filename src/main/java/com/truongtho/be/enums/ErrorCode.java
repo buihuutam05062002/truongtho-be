@@ -29,7 +29,9 @@ public enum ErrorCode {
 
     RESERVATION_NOT_FOUND("3001", "Không tìm thấy đơn đặt bàn", HttpStatus.NOT_FOUND),
     TABLE_NOT_AVAILABLE("3002", "Bàn đã có người đặt trong khung giờ này", HttpStatus.CONFLICT),
-    RESERVATION_TIME_INVALID("3003", "Thời gian đặt bàn không hợp lệ", HttpStatus.BAD_REQUEST);
+    RESERVATION_TIME_INVALID("3003", "Thời gian đặt bàn không hợp lệ", HttpStatus.BAD_REQUEST),
+
+    INVOICE_MERGE_CONFLICT("3101", "Cần xác nhận trước khi gộp bàn", HttpStatus.CONFLICT);
 
 
 

@@ -207,6 +207,20 @@ class PaymentServiceTest {
     }
 
     @Test
+    void confirmManual_adminWithoutEmployeeRow_isRecordedWithoutEmployee() {
+        Invoice inv = invoice("inv1", InvoiceStatus.PENDING, 100_000);
+        Payment p = payment("pay1", inv, PaymentMethod.CASH, PaymentStatus.PENDING);
+        stubManual(p, inv);
+        when(employeeRepository.findById("admin1")).thenReturn(Optional.empty());
+
+        service.confirmManualPayment("pay1", "admin1", true);
+
+        assertThat(inv.getInvoiceStatus()).isEqualTo(InvoiceStatus.PAID);
+        assertThat(p.getPaymentStatus()).isEqualTo(PaymentStatus.SUCCESS);
+        assertThat(p.getEmployee()).isNull();
+    }
+
+    @Test
     void confirmManual_employeeNotFound_changesNothing() {
         Invoice inv = invoice("inv1", InvoiceStatus.PENDING, 100_000);
         Payment p = payment("pay1", inv, PaymentMethod.CASH, PaymentStatus.PENDING);

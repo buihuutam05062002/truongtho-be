@@ -349,6 +349,44 @@ class InvoiceServiceTest {
 
 
     @Test
+    void createInvoice_adminWithoutEmployeeRow_opensInvoiceWithoutEmployee() {
+        DiningTable t = table(5L, TableStatus.AVAILABLE);
+        when(diningTableRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(t));
+        when(employeeRepository.findById("admin1")).thenReturn(Optional.empty());
+        when(invoiceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.createInvoice(5L, "admin1", true);
+
+        ArgumentCaptor<Invoice> saved = ArgumentCaptor.forClass(Invoice.class);
+        verify(invoiceRepository).save(saved.capture());
+        assertThat(saved.getValue().getEmployee()).isNull();
+        assertThat(t.getTableStatus()).isEqualTo(TableStatus.SERVING);
+    }
+
+    @Test
+    void createInvoice_staffWithoutEmployeeRow_stillThrows() {
+        when(diningTableRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(table(5L, TableStatus.AVAILABLE)));
+        when(employeeRepository.findById("emp1")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.createInvoice(5L, "emp1"))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void cancelInvoice_voidsPendingPayments() {
+        Invoice inv = openInvoice("inv1");
+        invoiceFound(inv);
+        Payment pending = new Payment();
+        pending.setPaymentStatus(PaymentStatus.PENDING);
+        when(paymentRepository.findAllByInvoice_IdAndPaymentStatus("inv1", PaymentStatus.PENDING))
+                .thenReturn(List.of(pending));
+
+        service.cancelInvoice("inv1");
+
+        assertThat(pending.getPaymentStatus()).isEqualTo(PaymentStatus.CANCELLED);
+    }
+
+    @Test
     void cancelInvoice_refundsPointsAndFreesTable() {
         Invoice inv = openInvoice("inv1");
         DiningTable t = table(5L, TableStatus.SERVING);
@@ -471,5 +509,85 @@ class InvoiceServiceTest {
         assertThat(source.getInvoiceDetails()).isEmpty();
         assertThat(sourceTable.getTableStatus()).isEqualTo(TableStatus.AVAILABLE);
         verify(loyaltyService).refund(source);
+    }
+
+    @Test
+    void mergeTable_voidsSourcePendingPayments() {
+        Invoice target = openInvoice("tgt");
+        target.setDiningTable(table(10L, TableStatus.SERVING));
+        Invoice source = openInvoice("src");
+        source.setDiningTable(table(20L, TableStatus.SERVING));
+        invoiceFound(target);
+        invoiceFound(source);
+        when(invoiceRepository.findFirstByDiningTable_IdAndInvoiceStatusOrderByIssuedAtDesc(20L, InvoiceStatus.PENDING))
+                .thenReturn(Optional.of(source));
+        Payment pending = new Payment();
+        pending.setPaymentStatus(PaymentStatus.PENDING);
+        when(paymentRepository.findAllByInvoice_IdAndPaymentStatus("src", PaymentStatus.PENDING))
+                .thenReturn(List.of(pending));
+
+        service.mergeTable("tgt", 20L);
+
+        assertThat(pending.getPaymentStatus()).isEqualTo(PaymentStatus.CANCELLED);
+    }
+
+    // ---------- ownership & merge confirmation ----------
+
+    private Employee employee(String id) {
+        Employee e = new Employee();
+        e.setId(id);
+        return e;
+    }
+
+    @Test
+    void cancelInvoice_byOtherStaff_isForbidden() {
+        Invoice inv = openInvoice("inv1");
+        inv.setEmployee(employee("emp1"));
+        invoiceFound(inv);
+
+        assertThatThrownBy(() -> service.cancelInvoice("inv1", "emp2", false))
+                .isInstanceOf(com.truongtho.be.exception.MessageBusinessException.class);
+        assertThat(inv.getInvoiceStatus()).isEqualTo(InvoiceStatus.PENDING);
+    }
+
+    @Test
+    void cancelInvoice_byOwnerOrAdmin_isAllowed() {
+        Invoice a = openInvoice("inv1");
+        a.setEmployee(employee("emp1"));
+        invoiceFound(a);
+        service.cancelInvoice("inv1", "emp1", false);
+        assertThat(a.getInvoiceStatus()).isEqualTo(InvoiceStatus.CANCELLED);
+
+        Invoice b = openInvoice("inv2");
+        b.setEmployee(employee("emp1"));
+        invoiceFound(b);
+        service.cancelInvoice("inv2", "someAdmin", true);
+        assertThat(b.getInvoiceStatus()).isEqualTo(InvoiceStatus.CANCELLED);
+    }
+
+    @Test
+    void mergeTable_differentCustomers_needsConfirmation() {
+        Invoice target = openInvoice("tgt");
+        target.setDiningTable(table(10L, TableStatus.SERVING));
+        Customer c1 = new Customer();
+        c1.setId("c1");
+        target.setCustomer(c1);
+        Invoice source = openInvoice("src");
+        source.setDiningTable(table(20L, TableStatus.SERVING));
+        Customer c2 = new Customer();
+        c2.setId("c2");
+        source.setCustomer(c2);
+        invoiceFound(target);
+        invoiceFound(source);
+        when(invoiceRepository.findFirstByDiningTable_IdAndInvoiceStatusOrderByIssuedAtDesc(20L, InvoiceStatus.PENDING))
+                .thenReturn(Optional.of(source));
+
+        assertThatThrownBy(() -> service.mergeTable("tgt", 20L, null, true, false))
+                .isInstanceOf(com.truongtho.be.exception.MessageBusinessException.class);
+        assertThat(source.getInvoiceStatus()).isEqualTo(InvoiceStatus.PENDING);
+
+        service.mergeTable("tgt", 20L, null, true, true);
+        assertThat(source.getInvoiceStatus()).isEqualTo(InvoiceStatus.CANCELLED);
+        assertThat(target.getCustomer()).isSameAs(c1);
     }
 }

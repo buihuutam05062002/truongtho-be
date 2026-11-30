@@ -38,7 +38,7 @@ public class InvoiceController {
 
     @PostMapping
     public ResponseEntity<InvoiceResponse> create(@RequestParam Long tableId, Authentication auth) {
-        InvoiceResponse response = invoiceService.createInvoice(tableId, currentUserId(auth));
+        InvoiceResponse response = invoiceService.createInvoice(tableId, currentUserId(auth), isAdmin(auth));
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
@@ -100,8 +100,8 @@ public class InvoiceController {
     }
 
     @PostMapping("/{id}/cancel")
-    public ResponseEntity<Void> cancel(@PathVariable String id) {
-        invoiceService.cancelInvoice(id);
+    public ResponseEntity<Void> cancel(@PathVariable String id, Authentication auth) {
+        invoiceService.cancelInvoice(id, currentUserId(auth), isAdmin(auth));
         return ResponseEntity.noContent().build();
     }
     @GetMapping
@@ -123,19 +123,28 @@ public class InvoiceController {
 
     @PostMapping("/{id}/move-table")
     public ResponseEntity<InvoiceResponse> moveTable(@PathVariable String id,
-                                                     @RequestParam Long toTableId) {
-        return ResponseEntity.ok(invoiceService.moveTable(id, toTableId));
+                                                     @RequestParam Long toTableId,
+                                                     Authentication auth) {
+        return ResponseEntity.ok(invoiceService.moveTable(id, toTableId, currentUserId(auth), isAdmin(auth)));
     }
 
     @PostMapping("/{id}/merge-table")
     public ResponseEntity<InvoiceResponse> mergeTable(@PathVariable String id,
-                                                      @RequestParam Long fromTableId) {
-        return ResponseEntity.ok(invoiceService.mergeTable(id, fromTableId));
+                                                      @RequestParam Long fromTableId,
+                                                      @RequestParam(defaultValue = "false") boolean confirm,
+                                                      Authentication auth) {
+        return ResponseEntity.ok(invoiceService.mergeTable(id, fromTableId,
+                currentUserId(auth), isAdmin(auth), confirm));
     }
 
 
 
 
+
+    private boolean isAdmin(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+    }
 
     private String currentUserId(Authentication auth) {
         if (auth == null) {

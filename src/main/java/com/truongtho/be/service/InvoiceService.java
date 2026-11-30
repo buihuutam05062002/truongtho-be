@@ -9,14 +9,17 @@ import com.truongtho.be.enums.PaymentStatus;
 import com.truongtho.be.enums.ProductStatus;
 import com.truongtho.be.enums.TableStatus;
 import com.truongtho.be.exception.BusinessException;
+import com.truongtho.be.exception.MessageBusinessException;
 import com.truongtho.be.exception.ResourceNotFoundException;
 import com.truongtho.be.mapper.InvoiceMapper;
 import com.truongtho.be.repository.*;
 import com.truongtho.be.enums.ReservationStatus;
 import java.util.List;
+import java.util.Objects;
 import lombok.AccessLevel;
 import java.util.ArrayList;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import lombok.experimental.FieldDefaults;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -26,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
@@ -44,10 +48,19 @@ public class InvoiceService {
 
     @Transactional
     public InvoiceResponse createInvoice(Long tableId, String employeeId) {
+        return createInvoice(tableId, employeeId, false);
+    }
+
+
+    @Transactional
+    public InvoiceResponse createInvoice(Long tableId, String employeeId, boolean allowWithoutEmployee) {
         DiningTable table = diningTableRepository.findByIdForUpdate(tableId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bàn: " + tableId));
         Employee employee = employeeRepository.findById(employeeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân viên: " + employeeId));
+                .orElseGet(() -> {
+                    if (allowWithoutEmployee) return null;
+                    throw new ResourceNotFoundException("Không tìm thấy nhân viên: " + employeeId);
+                });
 
         if (invoiceRepository.existsByDiningTable_IdAndInvoiceStatus(tableId, InvoiceStatus.PENDING)) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "Bàn này đã có hóa đơn đang mở");
@@ -72,7 +85,7 @@ public class InvoiceService {
                     .ifPresent(r -> {
                         invoice.setReservation(r);
                         if (r.getCustomer() != null) {
-                            invoice.setCustomer(r.getCustomer());   // booked online -> points go to that account
+                            invoice.setCustomer(r.getCustomer());
                         }
                     });
         }
@@ -162,11 +175,20 @@ public class InvoiceService {
         return invoiceMapper.toResponse(invoice);
     }
 
+    /** Internal/system use: no ownership check. Controllers must use the actor-aware overload. */
     @Transactional
     public void cancelInvoice(String invoiceId) {
+        cancelInvoice(invoiceId, null, true);
+    }
+
+    @Transactional
+    public void cancelInvoice(String invoiceId, String actorId, boolean actorIsAdmin) {
         Invoice invoice = getPendingInvoice(invoiceId);
+        assertCanModify(invoice, actorId, actorIsAdmin, "hủy hóa đơn");
+        audit("CANCEL_INVOICE", actorId, invoice, null);
         loyaltyService.refund(invoice);
         invoice.setInvoiceStatus(InvoiceStatus.CANCELLED);
+        cancelPendingPayments(invoice);
 
         DiningTable table = invoice.getDiningTable();
         if (table != null && table.getTableStatus() == TableStatus.SERVING) {
@@ -184,7 +206,7 @@ public class InvoiceService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khách hàng: " + k));
 
         if (invoice.getCustomer() != null && !invoice.getCustomer().getId().equals(customer.getId())) {
-            loyaltyService.refund(invoice);          // points go back to the previous customer
+            loyaltyService.refund(invoice);
             recalculateTotal(invoice);
         }
         invoice.setCustomer(customer);
@@ -203,7 +225,7 @@ public class InvoiceService {
     @Transactional
     public InvoiceResponse redeemPoints(String invoiceId, int points) {
         Invoice invoice = getPendingInvoice(invoiceId);
-        loyaltyService.refund(invoice);              // start clean so re-applying never double-counts
+        loyaltyService.refund(invoice);
         BigDecimal subtotal = subtotal(invoice);
         BigDecimal base = subtotal.subtract(voucherService.calculateDiscount(invoice.getVoucher(), subtotal));
         loyaltyService.redeem(invoice, points, base);
@@ -228,10 +250,61 @@ public class InvoiceService {
         return invoiceMapper.toResponse(invoice);
     }
 
+    /** A QR that is still on screen must not stay payable once its invoice is gone. */
+    private void cancelPendingPayments(Invoice invoice) {
+        if (invoice.getId() == null) return;
+        paymentRepository.findAllByInvoice_IdAndPaymentStatus(invoice.getId(), PaymentStatus.PENDING)
+                .forEach(p -> p.setPaymentStatus(PaymentStatus.CANCELLED));
+    }
+
     private BigDecimal subtotal(Invoice invoice) {
         return invoice.getInvoiceDetails().stream()
                 .map(InvoiceDetail::getTotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /**
+     * Staff may add items and take payment on any open bill, but only the employee who opened a bill
+     * (or an admin) may cancel, move or merge it. Admin-opened bills have no employee, so only admins.
+     */
+    private void assertCanModify(Invoice invoice, String actorId, boolean actorIsAdmin, String action) {
+        if (actorIsAdmin) return;
+        Employee owner = invoice.getEmployee();
+        if (owner == null || actorId == null || !actorId.equals(owner.getId())) {
+            throw new MessageBusinessException(ErrorCode.FORBIDDEN,
+                    "Chỉ người mở hóa đơn hoặc quản trị viên mới được " + action);
+        }
+    }
+
+    private List<String> mergeConflicts(Invoice target, Invoice source) {
+        List<String> out = new ArrayList<>();
+        String sourceTable = source.getDiningTable() != null ? source.getDiningTable().getName() : "bàn gộp";
+        Customer tc = target.getCustomer();
+        Customer sc = source.getCustomer();
+        if (tc != null && sc != null && !Objects.equals(tc.getId(), sc.getId())) {
+            out.add("Hóa đơn " + sourceTable + " đang gắn với khách \"" + displayName(sc)
+                    + "\". Sau khi gộp, khách này bị bỏ và điểm tích lũy tính cho khách \"" + displayName(tc) + "\".");
+        }
+        Voucher tv = target.getVoucher();
+        Voucher sv = source.getVoucher();
+        if (tv != null && sv != null && !Objects.equals(tv.getId(), sv.getId())) {
+            out.add("Voucher " + sv.getCode() + " của " + sourceTable + " sẽ bị bỏ, chỉ giữ voucher "
+                    + tv.getCode() + ".");
+        }
+        int sp = source.getPointsRedeemed() == null ? 0 : source.getPointsRedeemed();
+        if (sp > 0) {
+            out.add(sp + " điểm đã dùng ở " + sourceTable + " sẽ được hoàn lại cho khách.");
+        }
+        return out;
+    }
+
+    private String displayName(Customer c) {
+        return c.getUsers() != null && c.getUsers().getFullName() != null ? c.getUsers().getFullName() : c.getId();
+    }
+
+    private void audit(String action, String actorId, Invoice invoice, String extra) {
+        log.info("[AUDIT] {} actor={} invoice={}{}", action, actorId, invoice.getId(),
+                extra == null ? "" : " " + extra);
     }
 
     private Invoice getPendingInvoice(String invoiceId) {
@@ -306,9 +379,17 @@ public class InvoiceService {
     }
 
 
+    /** Internal/system use: no ownership check. Controllers must use the actor-aware overload. */
     @Transactional
     public InvoiceResponse moveTable(String invoiceId, Long toTableId) {
+        return moveTable(invoiceId, toTableId, null, true);
+    }
+
+    @Transactional
+    public InvoiceResponse moveTable(String invoiceId, Long toTableId, String actorId, boolean actorIsAdmin) {
         Invoice invoice = getPendingInvoice(invoiceId);
+        assertCanModify(invoice, actorId, actorIsAdmin, "chuyển bàn");
+        audit("MOVE_TABLE", actorId, invoice, "to=" + toTableId);
         DiningTable from = invoice.getDiningTable();
         if (from != null && from.getId().equals(toTableId)) {
             throw new IllegalStateException("Hóa đơn đang ở bàn này rồi");
@@ -333,9 +414,17 @@ public class InvoiceService {
         return invoiceMapper.toResponse(invoice);
     }
 
+    /** Internal/system use: no ownership check, conflicts auto-confirmed. */
     @Transactional
     public InvoiceResponse mergeTable(String invoiceId, Long fromTableId) {
+        return mergeTable(invoiceId, fromTableId, null, true, true);
+    }
+
+    @Transactional
+    public InvoiceResponse mergeTable(String invoiceId, Long fromTableId,
+                                      String actorId, boolean actorIsAdmin, boolean confirm) {
         Invoice target = getPendingInvoice(invoiceId);
+        assertCanModify(target, actorId, actorIsAdmin, "gộp bàn");
         DiningTable targetTable = target.getDiningTable();
         if (targetTable != null && targetTable.getId().equals(fromTableId)) {
             throw new IllegalStateException("Không thể gộp một bàn với chính nó");
@@ -344,6 +433,13 @@ public class InvoiceService {
                 .findFirstByDiningTable_IdAndInvoiceStatusOrderByIssuedAtDesc(fromTableId, InvoiceStatus.PENDING)
                 .orElseThrow(() -> new IllegalStateException("Bàn cần gộp không có hóa đơn đang mở"));
         Invoice source = getPendingInvoice(found.getId());
+        assertCanModify(source, actorId, actorIsAdmin, "gộp bàn");
+
+        List<String> conflicts = mergeConflicts(target, source);
+        if (!conflicts.isEmpty() && !confirm) {
+            throw new MessageBusinessException(ErrorCode.INVOICE_MERGE_CONFLICT, String.join(" ", conflicts));
+        }
+        audit("MERGE_TABLE", actorId, target, "from=" + fromTableId + (conflicts.isEmpty() ? "" : " conflicts=" + conflicts));
 
         for (InvoiceDetail sd : new ArrayList<>(source.getInvoiceDetails())) {
             Product p = sd.getProduct();
@@ -366,11 +462,15 @@ public class InvoiceService {
         if (target.getCustomer() == null && source.getCustomer() != null) {
             target.setCustomer(source.getCustomer());
         }
+        if (target.getVoucher() == null && source.getVoucher() != null) {
+            target.setVoucher(source.getVoucher());   // recalculateTotal drops it if below the minimum
+        }
         source.getInvoiceDetails().clear();
         source.setInvoiceStatus(InvoiceStatus.CANCELLED);
         source.setVoucher(null);
         source.setDiscountAmount(BigDecimal.ZERO);
         source.setTotalAmount(BigDecimal.ZERO);
+        cancelPendingPayments(source);
         DiningTable sourceTable = source.getDiningTable();
         if (sourceTable != null && sourceTable.getTableStatus() == TableStatus.SERVING) {
             sourceTable.setTableStatus(TableStatus.AVAILABLE);
