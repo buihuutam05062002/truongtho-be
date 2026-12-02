@@ -1,0 +1,10 @@
+name: Keep alive
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '3-59/10 * * * *'
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -m 90 -s -o /dev/null -w "%{http_code}\n" "${{ secrets.BACKEND_URL }}"
