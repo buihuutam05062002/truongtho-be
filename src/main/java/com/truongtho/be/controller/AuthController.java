@@ -68,29 +68,27 @@ public class AuthController {
     }
 
 
-
-
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(@CookieValue(name = RT, required = false) String rt) {
-        if(rt != null){
+        if (rt != null) {
             tokenService.logout(rt);
         }
         return ResponseEntity.noContent()
-                .header(HttpHeaders.SET_COOKIE,cookie("", Duration.ZERO).toString())
+                .header(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString())
                 .build();
     }
 
     @PostMapping("/refresh")
     public ResponseEntity<?> refresh(@CookieValue(name = RT, required = false) String rt) {
-        try{
-            if(rt == null){
+        try {
+            if (rt == null) {
                 throw new AppException(ErrorCode.REFRESH_TOKEN_INVALID);
             }
             return ok(tokenService.refresh(rt));
-        }catch(AppException e){
+        } catch (AppException e) {
             return ResponseEntity.status(e.getCode().getStatus())
-                    .header(HttpHeaders.SET_COOKIE, cookie("",Duration.ZERO).toString())
-                    .body(new ErrorBody(new ErrorBody.Err(e.getCode().getCode(),e.getMessage(),null)))
+                    .header(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString())
+                    .body(new ErrorBody(new ErrorBody.Err(e.getCode().getCode(), e.getMessage(), null)))
                     ;
         }
     }
@@ -102,25 +100,31 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    public UserResponse me(Authentication auth){
+    public UserResponse me(Authentication auth) {
         return authService.me(auth.getName());
     }
 
-    private ResponseEntity<AuthResponse> ok(AuthResponse a){
+    private ResponseEntity<AuthResponse> ok(AuthResponse a) {
         return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, cookie(a.getRefreshToken(),Duration.ofDays(refreshDays)).toString())
+                .header(HttpHeaders.SET_COOKIE, cookie(a.getRefreshToken(), Duration.ofDays(refreshDays)).toString())
                 .body(AuthResponse.builder()
                         .token(a.getToken()).user(a.getUser()).build());
     }
 
 
-    private ResponseCookie cookie(String value, Duration maxAge){
-        return ResponseCookie.from(RT,value)
+    private ResponseCookie cookie(String value, Duration maxAge) {
+        return ResponseCookie.from(RT, value)
                 .httpOnly(true)
                 .secure(cookieSecure)
                 .sameSite("Lax")
                 .path(cookiePath)
                 .maxAge(maxAge)
                 .build();
+    }
+
+
+    @GetMapping("/api/v1/health")
+    public String health() {
+        return "ok";
     }
 }
